@@ -157,6 +157,26 @@ route.push({
     ),
 });
 
+route.push({
+  name: "vue",
+  path: "/vue",
+  component: () =>
+    import(
+      /* webpackChunkName: "Vue.vue" */
+      "../pages/Vue.vue"
+    ),
+});
+
+route.push({
+  name: "sound",
+  path: "/sound",
+  component: () =>
+    import(
+      /* webpackChunkName: "Sound.vue" */
+      "../pages/Sound.vue"
+    ),
+});
+
 // route.push({
 //   name: 'Hello World',
 //   path: '/hello-world',
