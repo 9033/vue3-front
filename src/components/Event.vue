@@ -77,7 +77,7 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 /* stopPropagation 채크박스 부분 */
 div:has(input, label) {
   display: flex;
