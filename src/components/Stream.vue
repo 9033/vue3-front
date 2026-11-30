@@ -42,6 +42,7 @@ const drawSpeed = (timestamp: DOMHighResTimeStamp) => {
     sq.forEach((s) => {
       s.x += (s.speed * deltaT * props.speed) / 20;
       if (s.x > Width) s.x = -s.size;
+      else if (s.x < -s.size) s.x = Width;
     });
 
     sq.forEach((s) => s.draw(ctx));

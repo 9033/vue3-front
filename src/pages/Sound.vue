@@ -128,7 +128,7 @@ canvas {
   <!-- <div>{{ frameRate }}</div> -->
   <div>
     <label>
-      <input type="range" v-model="streamSpeed" min="0" max="10" />
+      <input type="range" v-model.number="streamSpeed" min="0" max="10" />
       속도
     </label>
   </div>
