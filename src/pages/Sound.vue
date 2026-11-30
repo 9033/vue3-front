@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import Stream from "../components/Stream.vue";
 
 const c = shallowRef<HTMLCanvasElement | undefined | null>(null);
 
@@ -9,6 +10,10 @@ let recXY = {
   x: 200,
   y: 1000,
 };
+
+const streamSpeed = ref<number>(1);
+
+// const frameRate = ref<number>();
 
 const size = 100;
 const gravity = 0.003;
@@ -63,15 +68,10 @@ const drawBack = () => {
   }
 };
 
-// 사각형 이동
-const moveRec = (timestamp: DOMHighResTimeStamp) => {
-  if (jumpSoundPending) {
-    jumpSoundPending = false;
-    playJumpSound();
-  }
-
+const drawFn = async (timestamp: DOMHighResTimeStamp) => {
   // 탭이 비활성화된 동안의 시간이 한 프레임에 누적되지 않게 합니다.
   const deltaT = Math.min(timestamp - (beforeT ?? timestamp), 32);
+  // frameRate.value = 1000 / deltaT;
   beforeT = timestamp;
   const floorY = (c.value?.height ?? 1000) - size;
   const nextY = recXY.y + velocityY * deltaT + (gravity * deltaT ** 2) / 2;
@@ -82,6 +82,15 @@ const moveRec = (timestamp: DOMHighResTimeStamp) => {
   }
   drawBack();
   drawRec();
+};
+
+// 사각형 이동
+const moveRec = (timestamp: DOMHighResTimeStamp) => {
+  if (jumpSoundPending) {
+    jumpSoundPending = false;
+    playJumpSound();
+  }
+  drawFn(timestamp);
   hAniFrame = requestAnimationFrame(moveRec);
 };
 
@@ -116,5 +125,17 @@ canvas {
 }
 </style>
 <template>
-  <canvas id="c" ref="c" height="1000" width="500" @click="jump" />
+  <!-- <div>{{ frameRate }}</div> -->
+  <div>
+    <label>
+      <input type="range" v-model="streamSpeed" min="0" max="10" />
+      속도
+    </label>
+  </div>
+  <div>
+    <Stream :speed="streamSpeed" />
+  </div>
+  <div>
+    <canvas id="c" ref="c" height="1000" width="500" @mousedown="jump" />
+  </div>
 </template>
