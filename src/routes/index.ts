@@ -5,6 +5,13 @@ meta.defaultPageMargin 기본값: undefined
 const route = [];
 
 route.push({
+  name: "Roll Rush",
+  path: "/roll-rush",
+  meta: { defaultPageMargin: false },
+  component: () => import("../pages/RollRush.vue"),
+});
+
+route.push({
   name: "First Page",
   path: "/first",
   component: () =>
