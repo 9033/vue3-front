@@ -5,13 +5,59 @@ const screen = ref<HTMLCanvasElement>();
 const mode = ref<"ready" | "run" | "pause" | "lost" | "won">("ready");
 const distance = ref(0);
 const cooldown = ref(0);
+const speed = ref(1);
+const elapsed = ref(0);
+const baseSpeed = 138;
+let missileSpeed = 0;
+type Run = { seconds: number; meters: number; won: boolean };
+const historyKey = "roll-rush.records.v1";
+const recent = ref<Run[]>([]);
+const best = ref<number | null>(null);
+const newBest = ref(false);
+function loadRecords() {
+  try {
+    const records = JSON.parse(localStorage.getItem(historyKey) || "null");
+    if (Array.isArray(records?.recent)) {
+      recent.value = records.recent
+        .filter(
+          (r: Run) => Number.isFinite(r?.seconds) && Number.isFinite(r?.meters),
+        )
+        .slice(0, 5);
+      if (Number.isFinite(records.best)) best.value = records.best;
+    }
+  } catch {
+    // 저장소가 차단된 브라우저에서도 이번 세션의 기록은 유지한다.
+  }
+}
+function finish(won: boolean) {
+  mode.value = won ? "won" : "lost";
+  const seconds = Number(elapsed.value.toFixed(2));
+  newBest.value = won && (best.value === null || seconds < best.value);
+  if (newBest.value) best.value = seconds;
+  recent.value = [
+    { seconds, meters: distance.value, won },
+    ...recent.value,
+  ].slice(0, 5);
+  try {
+    localStorage.setItem(
+      historyKey,
+      JSON.stringify({ recent: recent.value, best: best.value }),
+    );
+  } catch {
+    // 저장 실패가 다음 도전을 막지 않도록 한다.
+  }
+}
+function changeSpeed(factor: number) {
+  if (mode.value === "run") speed.value = Math.max(1, speed.value * factor);
+}
+// 코스 좌표는 기본 속도로 달렸을 때의 초 단위다.
 const course = [
   2.5, 6, 9, 12, 15, 17, 20, 23, 25, 28, 30, 32, 35, 37, 39, 42, 44, 46, 48, 50,
   52, 54, 56, 58.5,
 ];
 const walls = new Set([9, 17, 25, 32, 39, 46, 50, 56]);
 const broken = new Set<number>();
-let time = 0,
+let progress = 0,
   jump = 0,
   shot = -1,
   burst = -1,
@@ -20,11 +66,13 @@ let frame = 0,
   previous = 0;
 let ctx: CanvasRenderingContext2D;
 const height = () => 256 * jump * (1 - jump);
-const position = (second: number) => 92 + (second - time) * 138;
+const position = (second: number) => 92 + (second - progress) * baseSpeed;
 
 function start() {
   if (mode.value !== "pause") {
-    time = jump = distance.value = cooldown.value = 0;
+    speed.value = 1;
+    newBest.value = false;
+    elapsed.value = progress = jump = distance.value = cooldown.value = 0;
     shot = burst = -1;
     broken.clear();
   }
@@ -40,11 +88,23 @@ function action(fire: boolean) {
   // 공중에서도 다음 장애물을 제거할 수 있도록 지면을 따라 발사한다.
   if (fire && !cooldown.value) {
     shot = 92;
+    missileSpeed = 430 + baseSpeed * speed.value;
     cooldown.value = 1.4;
   }
 }
 function key(e: KeyboardEvent) {
-  if (!["Space", "ArrowUp", "KeyX", "Escape", "Enter"].includes(e.code)) return;
+  if (
+    ![
+      "Space",
+      "ArrowUp",
+      "ArrowLeft",
+      "ArrowRight",
+      "KeyX",
+      "Escape",
+      "Enter",
+    ].includes(e.code)
+  )
+    return;
   e.preventDefault();
   if (e.repeat) return;
   if (e.code === "Escape") {
@@ -52,29 +112,37 @@ function key(e: KeyboardEvent) {
     else pause();
   } else if (mode.value !== "run") {
     if (e.code === "Space" || e.code === "Enter") start();
-  } else if (e.code !== "Enter") action(e.code === "KeyX");
+  } else if (e.code === "ArrowLeft") changeSpeed(0.5);
+  else if (e.code === "ArrowRight") changeSpeed(2);
+  else if (e.code !== "Enter") action(e.code === "KeyX");
 }
 function update(dt: number) {
-  time = Math.min(60, time + dt);
-  distance.value = Math.floor(time * 10);
+  dt = Math.min(dt, (60 - progress) / speed.value);
+  elapsed.value += dt;
+  progress = Math.min(60, progress + dt * speed.value);
+  distance.value = Math.floor(progress * 10);
   cooldown.value = Math.max(0, cooldown.value - dt);
   if (jump && (jump += dt) >= 1) jump = 0;
-  if (shot >= 0 && (shot += 430 * dt) > 490) shot = -1;
+  // 카메라가 공을 따라가므로 발사 시 고정한 속도에서 현재 공의 속도를 뺀다.
+  if (shot >= 0) {
+    shot += (missileSpeed - baseSpeed * speed.value) * dt;
+    if (shot < 0 || shot > 490) shot = -1;
+  }
   for (const second of course) {
     const x = position(second);
     if (broken.has(second) || x < 44 || x > 490) continue;
     if (shot >= x && x + 26 >= 92) {
       broken.add(second);
       shot = -1;
-      burst = time;
+      burst = elapsed.value;
       impact = x;
       continue;
     }
     const dx = Math.max(0, x - 80, 80 - x - 26);
     const dy = Math.max(0, height() + 12 - (walls.has(second) ? 78 : 26));
-    if (dx * dx + dy * dy < 144) mode.value = "lost";
+    if (dx * dx + dy * dy < 144) return finish(false);
   }
-  if (time === 60) mode.value = "won";
+  if (progress === 60) finish(true);
 }
 
 function rect(x: number, y: number, w: number, h: number, color: string) {
@@ -108,14 +176,14 @@ function landscape() {
     rect(362 - w, 100 + i, w * 2, 1, i < 4 ? "#fff7b0" : "#ffcc79");
   }
   for (let i = 0; i < 18; i++) {
-    const x = ((i * 167 + 600 - time * 3) % 600) - 80,
+    const x = ((i * 167 + 600 - progress * 3) % 600) - 80,
       y = 58 + ((i * 31) % 69);
     rect(x, y, 38 + (i % 5) * 10, 2, "#ffa1a97a");
     rect(x + 14, y - 3, 21, 3, "#ffa1a97a");
   }
   for (let layer = 0; layer < 3; layer++) {
     for (let x = 0; x < 480; x += 2) {
-      const u = x + time * [5, 13, 32][layer];
+      const u = x + progress * [5, 13, 32][layer];
       const y = Math.floor(
         65 +
           layer * 19 +
@@ -135,7 +203,7 @@ function landscape() {
   rect(0, 190, 480, 3, "#ffd99e");
   rect(0, 193, 480, 4, "#ff796c");
   for (let i = 0; i < 22; i++) {
-    const x = i * 24 - ((time * 138) % 24);
+    const x = i * 24 - ((progress * 138) % 24);
     rect(x, 193, 2, 4, ink);
     rect(x, 199, 22, 6, "#59305d");
     rect(x + 4, 207, 20, 5, "#37234e");
@@ -166,7 +234,7 @@ function draw() {
       }
     }
   }
-  const age = time - burst;
+  const age = elapsed.value - burst;
   if (age < 0.42)
     for (let i = 0; i < 24; i++)
       rect(
@@ -188,17 +256,18 @@ function draw() {
   disk(80, y, 10, "#0e99b3");
   disk(79, y - 2, 8, "#45ffe1");
   for (let i = -8; i <= 8; i++) {
-    const a = time * 11.5;
+    const a = progress * 11.5;
     rect(79 + i * Math.cos(a), y - 1 + i * Math.sin(a), 3, 3, "#08728f");
   }
   rect(74, y - 6, 5, 3, "white");
 }
 function loop(now: number) {
-  let dt = Math.min(0.1, (now - previous) / 1000);
+  let dt = (now - previous) / 1000;
   previous = now;
   if (mode.value === "run") {
     while (dt > 0 && mode.value === "run") {
-      const step = Math.min(dt, 1 / 120);
+      // 고속에서도 한 번에 장애물을 건너뛰지 않게 이동 간격을 제한한다.
+      const step = Math.min(dt, 1 / 120, 0.02 / speed.value);
       update(step);
       dt -= step;
     }
@@ -207,6 +276,7 @@ function loop(now: number) {
   frame = requestAnimationFrame(loop);
 }
 onMounted(() => {
+  loadRecords();
   ctx = screen.value!.getContext("2d")!;
   draw();
   frame = requestAnimationFrame(loop);
@@ -237,6 +307,15 @@ onUnmounted(() => {
       <div class="track">
         <div :style="{ width: distance / 6 + '%' }"></div>
       </div>
+      <div class="stats">
+        <span
+          >현재 <b>{{ elapsed.toFixed(2) }}초</b></span
+        >
+        <span
+          >최고 <b>{{ best === null ? "—" : best.toFixed(2) + "초" }}</b></span
+        >
+        <b>{{ speed }}배 · {{ speed * 10 }} m/s</b>
+      </div>
       <article>
         <canvas ref="screen" width="480" height="240"></canvas>
         <div v-if="mode !== 'run'" class="message">
@@ -250,11 +329,16 @@ onUnmounted(() => {
               }[mode]
             }}
           </div>
-          <p v-if="mode === 'ready'">60초 동안 달려 결승선을 통과하세요</p>
+          <p v-if="mode === 'ready'">
+            속도를 조절해 600 m 최단 기록에 도전하세요
+          </p>
           <p v-else-if="mode === 'lost'">
             {{ distance }} m · 높은 벽에는 미사일을 쏘세요
           </p>
-          <p v-else-if="mode === 'won'">600 m 완주 성공!</p>
+          <p v-else-if="mode === 'won'">
+            {{ newBest ? "최고 기록 달성!" : "완주 성공!" }} ·
+            {{ elapsed.toFixed(2) }}초
+          </p>
           <button @click="start">
             ▶
             {{
@@ -268,6 +352,18 @@ onUnmounted(() => {
         </div>
       </article>
       <footer>
+        <button
+          :disabled="mode !== 'run' || speed === 1"
+          @pointerdown.prevent="changeSpeed(0.5)"
+        >
+          ← 감속
+        </button>
+        <button
+          :disabled="mode !== 'run'"
+          @pointerdown.prevent="changeSpeed(2)"
+        >
+          가속 →
+        </button>
         <button :disabled="mode !== 'run'" @pointerdown.prevent="action(false)">
           ↑ 점프 <kbd>SPACE</kbd>
         </button>
@@ -275,9 +371,17 @@ onUnmounted(() => {
           ➤ 미사일 <kbd>{{ cooldown ? cooldown.toFixed(1) + "s" : "X" }}</kbd>
         </button>
       </footer>
+      <div class="records">
+        <strong>최근 기록</strong>
+        <span v-if="!recent.length">첫 도전 후 기록이 표시됩니다</span>
+        <span v-for="(run, index) in recent" :key="index">
+          <b>{{ run.won ? "완주" : run.meters + " m" }}</b>
+          {{ run.seconds.toFixed(2) }}초
+        </span>
+      </div>
       <aside>
-        낮은 상자는 점프하거나 쏴서 파괴하세요. 높은 벽은 미사일로만 통과할 수
-        있어요.
+        ← 절반으로 감속 (최소 1배) · → 두 배로 가속 · 높은 벽은 미사일로
+        파괴하세요.
       </aside>
     </section>
   </main>
@@ -295,7 +399,7 @@ onUnmounted(() => {
   font-family: system-ui, sans-serif;
 }
 section {
-  width: min(94vw, 960px, 146vh);
+  width: min(94vw, 960px, 128vh);
   margin: auto;
   padding: 12px 0;
 }
@@ -401,5 +505,49 @@ kbd {
 }
 aside {
   font-size: 13px;
+}
+.stats,
+.records {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(12px, 2vw, 16px);
+  color: #c4b8db;
+  margin: 12px 0;
+}
+.stats {
+  justify-content: space-between;
+}
+.stats > b {
+  color: #ffb067;
+}
+.records {
+  flex-wrap: wrap;
+  font-size: 13px;
+  background: #211935;
+  border-radius: 10px;
+  padding: 12px;
+}
+.records strong {
+  font: bold 14px system-ui;
+  letter-spacing: 0;
+  color: white;
+}
+footer button:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 650px) {
+  footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  footer button {
+    padding: 7px 0;
+  }
+  .message p {
+    font-size: 11px;
+  }
 }
 </style>
